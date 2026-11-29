@@ -40,13 +40,20 @@ export const AngleTypes =
 export function deg2rad (deg_) { return (deg_ % 360) * Math.PI / 180; }
 export function rad2deg (r_) { return (180 / Math.PI * r_) % 360 };
 
+// Foundry v14 animates prepared TokenDocument fields as well as the display object.
+// The DataModel source remains the committed position and footprint during animation.
+export function getTokenSource(token) {
+	const document = token?.document ?? token;
+	return document?._source ?? document;
+}
+
 export function getTokenWidth (token_)
 {
 	if (! token_)
 		return 1;
 
 	// Round width to nearest quarter tile
-	let width = Math.round (4 * token_.w / canvas.grid.size) / 4;
+	let width = Math.round (4 * (getTokenSource(token_).width ?? token_.w / canvas.grid.size)) / 4;
 	return width ? width : 1;
 }
 
@@ -56,7 +63,7 @@ export function getTokenHeight (token_)
 		return 1;
 
 	// Round height to nearest quarter tile
-	const height = Math.round (4 * token_.h / canvas.grid.size) / 4;
+	const height = Math.round (4 * (getTokenSource(token_).height ?? token_.h / canvas.grid.size)) / 4;
 	return height ? height : 1;
 }
 
@@ -384,7 +391,7 @@ export class Point
 	get scale () { return canvas.grid.size; }
 
 	get metric () { return this._metric; }
-	set metric (minkowskiParameter_) { this.metric = minkowskiParameter_; };
+	set metric (minkowskiParameter_) { this._metric = minkowskiParameter_; };
 
 	// todo: don't do this? return pixel pair instead?
 	// Don't use center points for calculations!!
@@ -393,7 +400,7 @@ export class Point
 	get id () { return this.x + "," + this.y; }
 	get isValid ()
 	{
-		if (this.x === NaN || this.y === NaN)
+		if (!Number.isFinite(this.x) || !Number.isFinite(this.y))
 			return false;
 		if (this.x < 0 || this.y < 0)
 			return false;
@@ -493,12 +500,12 @@ export class Segment
 		this._pointSet = new Array ();
 	}
 
-	get center () { return this._center; }
+	get center () { return new Point({ x: this.point.x + this.width / 2, y: this.point.y + this.height / 2, metric: this.metric }); }
 
 	get id () { return this.point.id + "," + this.width + "," + this.height; }
 	get isValid ()
 	{
-		if (! this.point.isValid)
+		if (! this.point?.isValid)
 			return false;
 
 		const gridWidth = canvas.dimensions.width / canvas.dimensions.size;
@@ -579,8 +586,8 @@ export class PointFactory
 	fromToken (token_, data_ = null)
 	{
 		return new Point ({
-			"px": token_.x,
-			"py": token_.y,
+			"px": getTokenSource(token_).x,
+			"py": getTokenSource(token_).y,
 			"data": data_,
 			"metric": this.metric
 		});
@@ -591,7 +598,9 @@ export class PointFactory
 	// todo: remove?
 	centerFromToken (token_, data_ = null)
 	{
-		return this.fromPixel (token_.x + token_.w / 2, token_.y + token_.h / 2, data_);
+		const doc = getTokenSource(token_);
+		return this.fromPixel(doc.x + getTokenWidth(token_) * canvas.grid.size / 2,
+			doc.y + getTokenHeight(token_) * canvas.grid.size / 2, data_);
 	}
 
 	// A token with dimensions > 1x1 is represented by a grid Segment: an array of points. The first element in the array represents the top-left Point

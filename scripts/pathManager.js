@@ -182,7 +182,7 @@ export class Path
 		else
 		{
 			if (data_.token)
-				this.origin = PointFactory.segmentFromToken (data_.token);
+				this.origin = new PointFactory(data_.origin.metric).segmentFromToken (data_.token);
 			else
 				this.origin = PointFactory.segmentFromPoint (data_.origin, data_.width, data_.height);
 		}
@@ -216,7 +216,9 @@ export class Path
 		let visited = new Map ();
 		let startTime = performance.now(); // Record the start time
 		let n = new Node (this.origin, this.dest, 0);
-		const origin = n.origin;
+		const origin = n.originSeg;
+		let best = n;
+		this.valid = false;
 
 		const width = n.originSeg.width;
 		const height = n.originSeg.height;
@@ -233,18 +235,25 @@ export class Path
 
 			n = frontier.pop ();
 
+			const state = `${n.originSeg.id}:${n.diagonalCount % 2}`;
+			if ((visited.get(state) ?? Infinity) <= n.distTraveled) continue;
+
 			if (this._constrainVision && n.prev && ! this._utility.losCenter (origin, n.originSeg))
 				continue;
 
-			if (n.prev && ! this._utility.los (n.prev.originSeg, n.originSeg))
+			if (n.prev && ! this._utility.los (n.prev.originSeg, n.originSeg, "move"))
 				continue;
+
+			// Search beyond this turn so an approach follows the route around obstacles.
+			// The resulting route is clipped to the movement budget below.
 
 			if (n.distToDest === 0)
 			{
-				if (this._utility.collision (n.prev.originSeg, this._utility.defaultCollisionConfig ()))
+				if (this._utility.collision (n.prev?.originSeg ?? n.originSeg, this._utility.defaultCollisionConfig ()))
 					continue;
 
-				this.valid = true;
+				this.valid = n.distTraveled <= this.maxPathLength;
+				best = n;
 				break;
 			}
 
@@ -256,18 +265,10 @@ export class Path
 				continue;
 			}
 
-			if (n.distTraveled > this.maxPathLength)
-			{
-				// This is the first node that is out of range, so the previous node was valid
-                // todo: This won't hold because of tokens moving through other tokens' spaces
-				debugLog("FindThePath | Path exceeded movement limit:");
-				debugLog(`  Total distance: ${n.distTraveled}`);
-				debugLog(`  Movement limit: ${this.maxPathLength}`);
-				debugLog(`  Total diagonals used: ${n.diagonalCount}`);
-				debugLog("FindThePath | Failed to find path to goal state");
-				n = n.prev;
-				break;
-			}
+			visited.set(state, n.distTraveled);
+			// Only validated nodes may be returned if the search cannot finish.
+			if (n.distToDest < best.distToDest ||
+				(n.distToDest === best.distToDest && n.distTraveled < best.distTraveled)) best = n;
  
 			// Since the goal point is checked for all points in the origin set against all points in the dest set, we only need to expand the origin node.
 			n.origin.neighbors ().map (p => {
@@ -327,7 +328,8 @@ export class Path
 			});
 		}
 
-		this.unwind (n);
+		this.unwind (best);
+		this._path = this._path.filter(node => node.distTraveled <= this.maxPathLength);
 	}
 
 	unwind (node_)
@@ -341,7 +343,12 @@ export class Path
 	// Returns a subpath from the origin to the point on the path with distance dist_ away from the target
 	within (dist_)
 	{
-		return this._path.filter (e => { return e.distToDest >= dist_ }).map (n => { return n.originSeg; });
+		return this.nodesWithin(dist_).map(n => n.originSeg);
+	}
+
+	nodesWithin(dist_) {
+		const end = this._path.findIndex(n => n.distToDest <= dist_);
+		return end < 0 ? [] : this._path.slice(0, end + 1);
 	}
 
 	get cost () { return this?.terminus.cost; }
@@ -383,13 +390,13 @@ export class PathManager
 		if (!(seg_ instanceof Segment))
 		{
 			console.log ("FindThePath | Invalid starting segment for call to pointsWithinRange");
-			return ret;
+			return [];
 		}
 
-		if (! dist_ || typeof (dist_) !== "number" || dist_ < 0)
+		if (!Number.isFinite(dist_) || dist_ < 0)
 		{
 			console.log ("FindThePath | Invalid range for call to pointsWithinRange");
-			return ret;
+			return [];
 		}
 
 		let frontier = new PriorityQueue ();
@@ -423,7 +430,7 @@ export class PathManager
 		{
 			n = frontier.pop ();
 
-			if (n.prev && ! utility.los (n.prev.origin, n.origin))
+			if (n.prev && ! utility.los (n.prev.origin, n.origin, "move"))
 				continue;
 
 			// Tokens with size > 1 have overlap when they move. We don't want them to colide with themselves
@@ -506,7 +513,7 @@ export class PathManager
 		// remove before pushing
 		config_.collision.checkCollision = true;
 		if (config_.collision.whitelist.length === 0)
-			config_.collision.whitelist.push (token_);
+			config_.collision.whitelist.push (token_.id);
 
 		const p = new Path ({
 			"origin": this._pointFactory.segmentFromToken (token_),
@@ -542,7 +549,7 @@ export class PathManager
 	{
 		return await PathManager.pointsWithinRange (this._pointFactory.segmentFromToken (token_),
 							    dist_,
-							    { checkCollision: true, whitelist: new Array (token_) });
+							    { checkCollision: true, whitelist: new Array (token_.id) });
 	}
 };
 

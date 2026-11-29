@@ -13,11 +13,15 @@
   ],
   "version": "#{VERSION}#",
   "compatibility": {
-    "minimum": "12",
-    "verified": "12.331",
-    "maximum": "13"
+    "minimum": "14",
+    "verified": "14.371",
+    "maximum": "15"
   },
-  "esmodules": ["scripts/pathManager.js", "scripts/point.js", "scripts/utility.js"],
+  "esmodules": [
+    "scripts/pathManager.js",
+    "scripts/point.js",
+    "scripts/utility.js"
+  ],
   "styles": [],
   "url": "#{URL}#",
   "manifest": "#{MANIFEST}#",

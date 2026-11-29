@@ -1,4 +1,4 @@
-import { Point, PointFactory, AngleTypes } from "./point.js"
+import { Point, PointFactory, AngleTypes, getTokenSource } from "./point.js"
 import { Path } from "./pathManager.js"
 
 export class FTPUtility
@@ -11,13 +11,13 @@ export class FTPUtility
 		this.collisionConfig = data_?.collisionConfig ? data_.collisionConfig
 							      : this.defaultCollisionConfig ();
 		this._name = data_?.name ? data_.name : this.defaultName ();
-		canvas.grid.addHighlightLayer(this._name);
+		// Highlight layers are created lazily: ready also fires in worlds with no scene.
 	}
 
 	defaultCollisionConfig () { return { checkCollision: true, whitelist: new Array () }; }
 	defaultName () { return "FTPUtility"; }
 
-	clearHighlights () { canvas.grid.highlightLayers[this._name]?.clear (); }
+	clearHighlights () { canvas.interface?.grid?.clearHighlightLayer(this._name); }
 
 	collision (newSegment_, collisionConfig_ = this.collisionConfig)
 	{
@@ -36,7 +36,7 @@ export class FTPUtility
 
 		const checkForToken = (id_, whitelist_) => {
 			for (let tokenId of whitelist_)
-				if (id_ === tokenId)
+				if (id_ === (tokenId?.id ?? tokenId))
 					return true;
 
 			return false;
@@ -60,7 +60,7 @@ export class FTPUtility
 	// Checks if a token could be moved from oldSegment_ to newSegment_
 	isTraversable (oldSegment_, newSegment_, collisionConfig_ = this.collisionConfig)
 	{
-		return ! this.collision (newSegment_, collisionConfig_) && this.los (oldSegment_, newSegment_);
+		return ! this.collision (newSegment_, collisionConfig_) && this.los (oldSegment_, newSegment_, "move");
 	}
 	
 	/*
@@ -84,7 +84,12 @@ export class FTPUtility
 		});
 
 		for (let point of pointOverlap.keys ())
-			canvas.grid.highlightPosition(this._name, { x: point.px, y: point.py });
+			{
+			const grid = canvas.interface?.grid;
+			if (!canvas.ready || !grid) return;
+			grid.addHighlightLayer(this._name);
+			grid.highlightPosition(this._name, { ...config_.data, x: point.px, y: point.py });
+		}
 	}
 	highlightSegments (segs_, config_ = { "data": {} })
 	{
@@ -105,7 +110,7 @@ export class FTPUtility
 	}
 
 	// Assumes that oldSegment_ and newSegment_ have the same dimensions!
-	los (oldSegment_, newSegment_)
+	los (oldSegment_, newSegment_, type = "sight")
 	{
 		if (! oldSegment_ || oldSegment_.equals (newSegment_)) 
 			return true;
@@ -122,27 +127,33 @@ export class FTPUtility
 		if (! oldSegment_.isValid || ! newSegment_.isValid)
 			return false;
 
-		const ps1 = oldSegment_.pointSet;
-		const ps2 = newSegment_.pointSet;
+		// Sample each occupied cell at its actual center. The final cell may be
+		// fractional (Tiny tokens and non-square footprints), not a full grid square.
+		const samples = segment => segment.pointSet.map(point => ({
+			x: point.px + Math.min(1, segment.point.x + segment.width - point.x) * canvas.grid.size / 2,
+			y: point.py + Math.min(1, segment.point.y + segment.height - point.y) * canvas.grid.size / 2
+		}));
+		const ps1 = samples(oldSegment_);
+		const ps2 = samples(newSegment_);
 
 		// A token may take up multiple tiles, and it moves by translation from an old set to a new set. A movement is valid if, for each translation, the old tile has line of sight on the new tile and each tile in the new set has los on every other tile in the set.
-		for (let i = 0; i < oldSegment_.width * oldSegment_.height; ++i)
+		for (let i = 0; i < ps1.length; ++i)
 		{		
-			if (CONFIG.Canvas.polygonBackends.sight.testCollision(
-			    { x: ps1[i].cpx, y: ps1[i].cpy },
-			    { x: ps2[i].cpx, y: ps2[i].cpy },
-			    { type: "sight", mode: "any" }
+			if (this.testCollision(
+			    ps1[i],
+			    ps2[i],
+			    { type }
 			))
 				return false;
 	
-			const p = { x: ps2[i].cpx, y: ps2[i].cpy };
+			const p = ps2[i];
 
 			// If A has los on B then B has los on A, so we only need to check half of these
-			for (let j = i + 1; j < newSegment_.width * newSegment_.height; ++j)
-				if (CONFIG.Canvas.polygonBackends.sight.testCollision(
+			for (let j = i + 1; j < ps2.length; ++j)
+				if (this.testCollision(
 					p,
-					{ x: ps2[j].cpx, y: ps2[j].cpy },
-					{ type: "sight", mode: "any" }
+					ps2[j],
+					{ type }
 				))
 					return false;
 		}
@@ -166,10 +177,10 @@ export class FTPUtility
 		const p1 = startSegment_.center;
 		const p2 = endSegment_.center;
 
-		return !CONFIG.Canvas.polygonBackends.sight.testCollision(
+		return !this.testCollision(
 			{ x: p1.px, y: p1.py },
 			{ x: p2.px, y: p2.py },
-			{ type: "sight", mode: "any" }
+			{ type: "sight" }
 		);
 	}
 
@@ -178,11 +189,20 @@ export class FTPUtility
 		if (! oldSegment_.isValid || ! newSegment_.isValid)
 			return false;
 
-		return CONFIG.Canvas.polygonBackends.sight.testCollision(
+		return this.testCollision(
 			{ x: oldSegment_.center.px, y: oldSegment_.center.py },
 			{ x: newSegment_.center.px, y: newSegment_.center.py },
-			{ type: "sight", mode: "any" }
+			{ type: "sight" }
 		);
+	}
+
+	// Use the token's public collision API to include its level, elevation and sources.
+	testCollision(origin, destination, { type = "sight" } = {}) {
+		const token = this.token?.document ? this.token : this.tokenDoc?.object;
+		if (token) return token.checkCollision(destination, { origin, type, mode: "any" });
+		return CONFIG.Canvas.polygonBackends[type].testCollision(origin, destination, {
+			type, mode: "any", level: canvas.level
+		});
 	}
 
 	// Moves the stored token to a grid segment_
@@ -190,8 +210,8 @@ export class FTPUtility
 	// between this rotation and movement
 	async moveTokenToSegment (segment_, rotateWait_ = 100)
 	{
-		if (! this.tokenDoc)
-			return false;
+		this.lastFailure = null;
+		if (!this.tokenDoc) return this.failMovement("missing-token", "The moving token no longer exists.");
 
 		const pf = new PointFactory (segment_.metric);
 		const cur = pf.segmentFromToken (this.tokenDoc);
@@ -215,59 +235,65 @@ export class FTPUtility
 			}
 		}
 
-		let ok = true;
-
-		await this.tokenDoc.update ({ x: segment_.point.px, y: segment_.point.py }).catch (err => {
-			ui.notifications.warn (err);
-			// It really isn't
-			ok = false;
-		});
-
-		return ok;
+		try {
+			const destination = {x: segment_.point.px, y: segment_.point.py};
+			const token = this.tokenDoc.object ?? this.token;
+			if (token?.constrainMovementPath) {
+				const [, constrained] = token.constrainMovementPath([
+					{x: cur.point.px, y: cur.point.py}, destination
+				]);
+				if (constrained) return this.failMovement("movement-constrained",
+					"Foundry blocked the next movement segment. A wall, terrain, or movement restriction is in the way.", {destination});
+			}
+			// Core movement remains authoritative, including regions and other modules.
+			const completed = await this.tokenDoc.move(destination, {autoRotate: false});
+			if (!completed) return this.failMovement("movement-interrupted",
+				"Foundry stopped the movement before its destination.", {destination});
+			return true;
+		} catch (error) {
+			return this.failMovement("movement-error", "The movement request failed.", {error: error.message ?? String(error)});
+		}
 	}
 
-	async traverse (distFromEnd_ = 0, rotateWait_ = 100, moveWait_ = 250)
+	failMovement(code, message, details = {}) {
+		this.lastFailure = {code, message, ...details,
+			reached: this.tokenDoc ? {x: getTokenSource(this.tokenDoc).x, y: getTokenSource(this.tokenDoc).y} : null};
+		return false;
+	}
+
+	async traverse (distFromEnd_ = 0, rotateWait_ = 100, moveWait_ = 250, approach_ = false)
 	{
-		if (! this.path || ! this.path instanceof Path || ! this.path.valid)
-			return false;
-		// Redundant?
-		if (this.path.length === 0)
-			return false;
+		this.lastFailure = null;
+		if (!(this.path instanceof Path) || this.path.length === 0)
+			return this.failMovement("invalid-path", "There is no usable movement route.");
 		if (rotateWait_ < 0 || moveWait_ < 0)
-			return false;
+			return this.failMovement("invalid-delay", "Movement delays must be nonnegative.");
 
 		// Make sure the token still exists
 		const token = canvas.tokens.get (this.path.token?.document.id);
 
-		if (! token)
-			return false;
+		if (!token) return this.failMovement("missing-token", "The moving token is no longer on this scene.");
 
 		// Make sure the token is where we think it is
-		const pf = new PointFactory (this.path.path[0].metric);
+		const pf = new PointFactory (this.path.path[0].origin.metric);
 		const start = pf.fromToken (token);
 
-		if (! start.equals (this.path.path[0].origin))
-			return false;
+		if (!start.equals(this.path.path[0].origin))
+			return this.failMovement("stale-path", "The token moved after its route was planned. Plan a new route.");
 
 		// Fail if the path doesn't get as close as we want
-		if (this.path.terminus.distToDest > distFromEnd_)
-			return false;
+		if (!approach_ && this.path.terminus.distToDest > distFromEnd_)
+			return this.failMovement("out-of-range", "The planned route does not reach attack range.");
 
-		const pathToTraverse = this.path.within (distFromEnd_);
+		const pathToTraverse = approach_ ? this.path.path.map(n => n.originSeg) : this.path.within(distFromEnd_);
 
 		// pathToTraverse[i = 0] is the current point
 		for (let i = 1; i < pathToTraverse.length; ++i)
 		{
 			const success = await this.moveTokenToSegment (pathToTraverse[i], rotateWait_)
 
-			if (! success)
-			{
-				await token.update ({ x: start.px, y: start.py }).catch (err => {
-					console.log (err);
-					console.log ("FindThePath | Failed to reset token to start position");
-				});
-				return false;
-			}
+			// Keep the position reached when core movement is interrupted (for example by a region).
+			if (!success) return false;
 
 			// Wait between moves
 			if (i !== pathToTraverse.length - 1)
