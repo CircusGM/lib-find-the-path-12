@@ -152,7 +152,7 @@ for(const [name,width,height] of [['Tiny',.5,.5],['Medium',1,1],['Large',2,2],['
 test('Foundry movement constraints reject an edge before any token movement is requested',async()=>{
  let moved=false;
  const doc={id:'blocked',x:100,y:100,width:1,height:1,lockRotation:true,move:async()=>{moved=true;return true;}};
- const token={document:doc,constrainMovementPath:()=>[[],true]};
+ const token={document:doc,constrainMovementPath:(_waypoints, {preview = false})=>[[],!preview]};
  const utility=new FTPUtility({token});
  assert.equal(await utility.moveTokenToSegment(pf.segmentFromCoord(2,1)),false);
  assert.equal(moved,false);assert.equal(utility.lastFailure.code,'movement-constrained');

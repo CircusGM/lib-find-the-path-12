@@ -239,9 +239,10 @@ export class FTPUtility
 			const destination = {x: segment_.point.px, y: segment_.point.py};
 			const token = this.tokenDoc.object ?? this.token;
 			if (token?.constrainMovementPath) {
+				// The D&D 5e override expects an options object.
 				const [, constrained] = token.constrainMovementPath([
 					{x: cur.point.px, y: cur.point.py}, destination
-				]);
+				], {});
 				if (constrained) return this.failMovement("movement-constrained",
 					"Foundry blocked the next movement segment. A wall, terrain, or movement restriction is in the way.", {destination});
 			}
